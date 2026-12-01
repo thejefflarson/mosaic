@@ -923,6 +923,30 @@ final class TerminalWindowView: NSView {
         didSet {
             guard isHidden != oldValue else { return }
             updateActivityFocusState()
+            // Culling toggles this directly to bring an off-screen terminal back.
+            // The Metal renderer only draws on a viewport change, so one reached
+            // this way without a zoom/pan would stay blank — force a frame. See
+            // `viewDidMoveToWindow`.
+            if !isHidden { redrawNow() }
+        }
+    }
+
+    /// Force the Metal renderer's first frame once the terminal is on screen.
+    ///
+    /// SwiftTerm v2's Metal renderer (enabled for crisp zoom) only presents a
+    /// frame when driven: `CanvasView.applyViewport` drives one on every zoom/pan,
+    /// but nothing drives the *initial* frame when a terminal first appears without
+    /// one — on launch restore or a freshly opened terminal — so the surface sits
+    /// blank until the first viewport change. SwiftTerm binds the Metal renderer in
+    /// its own `viewDidMoveToWindow`, and `drawMetalFrameNow` no-ops until that
+    /// bind completes, so the draw is deferred one run-loop turn to order it after
+    /// this cycle's window attach. See #39 and Docs/ADR/007.
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        guard window != nil else { return }
+        DispatchQueue.main.async { [weak self] in
+            guard let self, !self.isHidden else { return }
+            self.redrawNow()
         }
     }
 
