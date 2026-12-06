@@ -85,8 +85,8 @@ targets:
         OSAScriptingDefinition: Mosaic.sdef
         CFBundleDisplayName: Mosaic
         CFBundleIdentifier: com.jeff.Mosaic
-        CFBundleVersion: "44"
-        CFBundleShortVersionString: "0.13.1"
+        CFBundleVersion: "45"
+        CFBundleShortVersionString: "0.13.2"
         NSPrincipalClass: NSApplication
         NSMainNibFile: ""
         LSMinimumSystemVersion: "14.0"
