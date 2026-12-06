@@ -2017,6 +2017,14 @@ final class TerminalWindowView: NSView {
 
         frame = r
         onMoved?()
+        // Setting the frame leaves the constraint-pinned terminal and its Metal
+        // surface to resize on the next layout pass, and until then the CAMetal
+        // layer stretches its last frame to the new bounds — distorting glyphs
+        // mid-drag. Lay out and redraw synchronously so each step shows the grid
+        // re-rasterized at its true size, as the viewport-change path does on a
+        // zoom/pan (CanvasView.applyViewport). No-op on the CPU renderer.
+        layoutSubtreeIfNeeded()
+        redrawNow()
     }
 
     // MARK: - Focus
