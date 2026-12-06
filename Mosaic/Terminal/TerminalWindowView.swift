@@ -950,6 +950,26 @@ final class TerminalWindowView: NSView {
         }
     }
 
+    /// Re-rasterize at the new pixel density when the backing scale changes —
+    /// moving the window between a Retina and a non-Retina display.
+    ///
+    /// `updateRenderScale` folds `window.backingScaleFactor` into the Metal
+    /// scale, but it only runs on a zoom change or when a terminal is added, so
+    /// a display move leaves the surface at the old density (soft or blocky).
+    /// SwiftTerm's own `viewDidChangeBackingProperties` compounds it by resetting
+    /// the scale to the plain new backing, dropping our zoom factor. Re-push the
+    /// zoom-aware scale and redraw, deferred one run-loop turn so it lands after
+    /// SwiftTerm's handler rather than being clobbered by it. See #41, #42.
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        guard window != nil else { return }
+        DispatchQueue.main.async { [weak self] in
+            guard let self, !self.isHidden else { return }
+            self.updateRenderScale(zoom: self.canvasView?.currentZoom ?? 1)
+            self.redrawNow()
+        }
+    }
+
     /// Flash the border a highlight color, pulsing twice before restoring.
     func flashBorder(color: NSColor = .systemGreen) {
         guard let layer else { return }
