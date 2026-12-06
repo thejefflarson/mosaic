@@ -121,6 +121,46 @@ final class CanvasView: FlippedView {
         worldView.layer?.addSublayer(selectionLayer)
         worldView.layer?.addSublayer(selectionRingsLayer)
         setupGestureRecognizers()
+        observeWake()
+    }
+
+    // MARK: - Wake-from-sleep repaint
+
+    /// Token for the `NSWorkspace.didWakeNotification` observer, removed in
+    /// `deinit`. `nonisolated(unsafe)`: `NotificationCenter.removeObserver` is
+    /// documented thread-safe, and `deinit` is not guaranteed to run on the main
+    /// actor even though the rest of this class is.
+    private nonisolated(unsafe) var wakeObserver: NSObjectProtocol?
+
+    /// Force a Metal frame for on-screen terminals when the machine wakes.
+    ///
+    /// SwiftTerm v2's frame driver already resumes rendering when a terminal
+    /// becomes visible again (it observes occlusion, miniaturize and app
+    /// hide/unhide), but its resume repaints only a *dirty* buffer. Across
+    /// display sleep the GPU drawable's contents can be discarded, so an idle
+    /// terminal — clean buffer — would come back blank with nothing to repaint
+    /// it until output or a zoom. Occlusion and un-minimize keep the compositor's
+    /// last frame, so only wake needs this nudge. Deferred one run-loop turn so
+    /// the surface is restored first; `redrawNow` self-guards until then. See
+    /// #41/#42/#43.
+    private func observeWake() {
+        let handler: @Sendable (Notification) -> Void = { [weak self] _ in
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    for tw in self.terminalsInZOrder where !tw.isHidden { tw.redrawNow() }
+                }
+            }
+        }
+        wakeObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didWakeNotification,
+            object: nil, queue: .main, using: handler)
+    }
+
+    deinit {
+        if let wakeObserver {
+            NSWorkspace.shared.notificationCenter.removeObserver(wakeObserver)
+        }
     }
 
     // MARK: - Gesture recognizers
