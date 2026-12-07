@@ -5,7 +5,7 @@ let package = Package(
     name: "CanvasTerm",
     platforms: [.macOS(.v14)],
     dependencies: [
-        .package(url: "https://github.com/migueldeicaza/SwiftTerm.git", revision: "1488fac94f52e3934ffba185b44c2395d4f95d3c"),
+        .package(url: "https://github.com/migueldeicaza/SwiftTerm.git", revision: "2b534ab8baa1b692f53e820cfebf05f1acaa5085"),
     ],
     targets: [
         .executableTarget(
