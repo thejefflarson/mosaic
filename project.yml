@@ -17,7 +17,7 @@ settings:
 packages:
   SwiftTerm:
     url: https://github.com/migueldeicaza/SwiftTerm.git
-    revision: 1488fac94f52e3934ffba185b44c2395d4f95d3c
+    revision: 2b534ab8baa1b692f53e820cfebf05f1acaa5085
   Sparkle:
     url: https://github.com/sparkle-project/Sparkle
     version: 2.10.1
