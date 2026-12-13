@@ -9,7 +9,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private(set) var canvasViewController: CanvasViewController?
     private var updaterController: SPUStandardUpdaterController?
 
+    /// Held for the whole app lifetime. Every terminal on the canvas is a live PTY
+    /// that is a child of this process, so if macOS terminates Mosaic while it is
+    /// backgrounded — sudden or automatic termination under energy/memory pressure
+    /// — every running session dies with it. `.userInitiatedAllowingIdleSystemSleep`
+    /// disables sudden and automatic termination (and App Nap, which would otherwise
+    /// coalesce timers and lower I/O priority, slowing PTY-output processing and
+    /// attention detection on occluded terminals) while still letting the Mac
+    /// idle-sleep normally when the user is away.
+    private var backgroundActivity: NSObjectProtocol?
+
     func applicationDidFinishLaunching(_ notification: Notification) {
+        backgroundActivity = ProcessInfo.processInfo.beginActivity(
+            options: .userInitiatedAllowingIdleSystemSleep,
+            reason: "Terminals run live PTYs that must survive and keep processing while backgrounded")
         updaterController = SPUStandardUpdaterController(
             startingUpdater: true, updaterDelegate: nil, userDriverDelegate: nil)
         setupMenuBar()
