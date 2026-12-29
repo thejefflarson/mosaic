@@ -354,19 +354,51 @@ final class CanvasView: FlippedView {
     /// Called on every viewport change and whenever a terminal's frame changes.
     func updateCulling() {
         // worldView.bounds is exactly the world-space region currently mapped
-        // to the view (set in applyViewport). Pad it by a quarter-viewport so a
-        // terminal just past the edge doesn't pop in and out during a pan.
-        let visible = worldView.bounds.insetBy(dx: -worldView.bounds.width * 0.25,
-                                               dy: -worldView.bounds.height * 0.25)
-        for case let tw as TerminalWindowView in worldView.subviews {
-            let shouldShow = tw.frame.intersects(visible)
-            if tw.isHidden == shouldShow {   // state actually changed
-                tw.isHidden = !shouldShow
-                // On reveal, SwiftTerm v2's frame driver resumes rendering from the
-                // live buffer (it suspends/resumes on view visibility), so no manual
-                // repaint nudge is needed as it was under v1's CoreGraphics renderer.
+        // to the view (set in applyViewport). Pad it by a quarter-viewport so an
+        // item just past the edge doesn't pop in and out during a pan.
+        let visible = Self.paddedVisibleRect(worldView.bounds)
+        for sub in worldView.subviews {
+            let shouldShow: Bool
+            switch sub {
+            case let tw as TerminalWindowView:
+                shouldShow = Self.shouldRemainVisible(frame: tw.frame, in: visible, isEditing: false)
+            case let av as AnnotationView:
+                // Annotations are composited like terminals but were never culled,
+                // so a canvas full of drawings paid to alpha-blend every off-screen
+                // stroke on every pan frame. Cull them too. Keep one that owns the
+                // first responder so culling never interrupts text entry.
+                shouldShow = Self.shouldRemainVisible(frame: av.frame, in: visible, isEditing: isEditing(av))
+            default:
+                continue
+            }
+            if sub.isHidden == shouldShow {   // state actually changed
+                sub.isHidden = !shouldShow
+                // On reveal, SwiftTerm v2's frame driver resumes rendering a
+                // terminal from the live buffer (it suspends/resumes on view
+                // visibility), so no manual repaint nudge is needed as it was
+                // under v1's CoreGraphics renderer.
             }
         }
+    }
+
+    /// The world-space region currently on screen, padded by a quarter-viewport
+    /// on each side so an item just past the edge doesn't pop during a pan.
+    nonisolated static func paddedVisibleRect(_ bounds: CGRect) -> CGRect {
+        bounds.insetBy(dx: -bounds.width * 0.25, dy: -bounds.height * 0.25)
+    }
+
+    /// A world-space item is composited when its frame meets the padded visible
+    /// rect, or while it is being edited — editing keeps it regardless of position
+    /// so culling can never pull a view out from under active text entry.
+    nonisolated static func shouldRemainVisible(frame: CGRect, in paddedVisible: CGRect, isEditing: Bool) -> Bool {
+        isEditing || frame.intersects(paddedVisible)
+    }
+
+    /// True when `av`, or a descendant such as its text view's field editor, is the
+    /// window's first responder — i.e. the annotation is being edited right now.
+    private func isEditing(_ av: AnnotationView) -> Bool {
+        guard let responder = window?.firstResponder as? NSView else { return false }
+        return responder === av || responder.isDescendant(of: av)
     }
 
     func setViewport(_ vp: Viewport) {
