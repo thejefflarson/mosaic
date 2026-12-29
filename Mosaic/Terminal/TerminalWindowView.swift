@@ -18,22 +18,6 @@ final class InterceptingTerminalView: LocalProcessTerminalView {
     /// re-trigger onSendData and cause an infinite broadcast loop.
     var suppressBroadcast = false
 
-    /// Cached before background dispatch — startProcess calls getWindowSize() which
-    /// reads self.frame; NSView.frame must only be accessed on the main thread.
-    /// OSAllocatedUnfairLock is Sendable and synchronises access between the main
-    /// thread (write/clear) and the background startProcess thread (read via
-    /// getWindowSize).
-    private let _windowSizeBox = OSAllocatedUnfairLock<winsize?>(initialState: nil)
-
-    nonisolated var cachedWindowSize: winsize? {
-        get { _windowSizeBox.withLock { $0 } }
-        set { _windowSizeBox.withLock { $0 = newValue } }
-    }
-
-    override func getWindowSize() -> winsize {
-        cachedWindowSize ?? super.getWindowSize()
-    }
-
     /// Intercept outgoing data for broadcast. `send(source:data:)` is called for both
     /// user keystrokes and SwiftTerm's internal terminal protocol responses (DA1, DA2,
     /// CPR, etc.). Filter out protocol responses by their DEC private prefix (ESC [ ?
@@ -662,10 +646,7 @@ final class TerminalWindowView: NSView {
     // MARK: - Subviews
 
     private let titleBar = TitleBarView()
-    // nonisolated(unsafe): startProcess is dispatched to a background queue to keep
-    // forkpty() off the main thread. SwiftTerm dispatches all post-fork UI callbacks
-    // back to the main thread internally.
-    private nonisolated(unsafe) var termView: InterceptingTerminalView!
+    private var termView: InterceptingTerminalView!
     private var findBar: TerminalFindBar?
     private var frameBeforeDrag: CGRect = .zero
     // Shared event monitors — installed once, dispatch to the active terminal.
@@ -1714,6 +1695,25 @@ final class TerminalWindowView: NSView {
                                   0x1B, 0x5B, 0x33, 0x4A])
     }
 
+    /// Forks the shell off the main thread. fork copies the parent's memory map, so it
+    /// takes longer the more Mosaic holds: up to 18 ms at 1.7 GB (measured 2026-12-29),
+    /// more than a frame. This calls `LocalProcess` directly because the view's own
+    /// `startProcess` is main-actor only.
+    private func launch(shell: String, execName: String, cwd: String, environment: [String]) {
+        // LocalProcess guards its state with a lock and handles a terminate() that
+        // arrives mid-launch; SwiftTerm just doesn't mark it Sendable.
+        nonisolated(unsafe) let process: LocalProcess = termView.process
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            process.startProcess(executable: shell, args: [], environment: environment,
+                                 execName: execName, currentDirectory: cwd)
+            DispatchQueue.main.async {
+                // A resize during the fork has no pty to land on, so send the size again.
+                guard var size = self?.termView.getWindowSize() else { return }
+                _ = process.updateWindowSize(&size)
+            }
+        }
+    }
+
     private func startProcess() {
         let settings = TerminalSettings.shared
         applyTerminalSettings(settings)
@@ -1793,43 +1793,10 @@ final class TerminalWindowView: NSView {
         let cwd = cwdExists ? currentCwd : FileManager.default.homeDirectoryForCurrentUser.path
 
         let execName = "-" + (shell as NSString).lastPathComponent
-        let envList  = env.map { "\($0.key)=\($0.value)" }
-        let shellPath = shell
-        let scrollbackLines = settings.scrollbackLines
-        let cursorStyle = settings.swiftTermCursorStyle
-
-        // Cache window size before background dispatch — startProcess calls getWindowSize()
-        // which reads self.frame; that must happen on the main thread.
-        termView!.cachedWindowSize = termView!.getWindowSize()
-
-        // Run forkpty on a background thread so the ~2 s atfork-handler cost
-        // (libBacktraceRecording) doesn't block the main thread and cause a beachball.
-        // SwiftTerm annotates startProcess as @MainActor but the underlying forkpty
-        // call is thread-safe; the annotation is overly conservative.
-        //
-        // NOTE: Swift 6 emits "main actor-isolated method called in nonisolated
-        // context" here. We treat this as the documented-acceptable exception in
-        // CLAUDE.md (third-party API with an overly strict actor annotation we
-        // can't change). `@preconcurrency import SwiftTerm` already downgrades
-        // the error to a warning; further suppression would require unsafeBitCast
-        // hacks that hurt readability more than the warning does.
-        DispatchQueue.global(qos: .userInitiated).async { [termView] in
-            termView!.startProcess(
-                executable: shellPath,
-                args: [],
-                environment: envList,
-                execName: execName,
-                currentDirectory: cwd
-            )
-            DispatchQueue.main.async {
-                // Clear the cached size now that the process is running.
-                // sizeChanged() calls getWindowSize() to build the TIOCSWINSZ winsize;
-                // from this point it must read the live frame, not the startup snapshot.
-                termView!.cachedWindowSize = nil
-                termView!.changeScrollback(scrollbackLines)
-                termView!.setCursorStyle(cursorStyle)
-            }
-        }
+        termView.changeScrollback(settings.scrollbackLines)
+        termView.setCursorStyle(settings.swiftTermCursorStyle)
+        launch(shell: shell, execName: execName, cwd: cwd,
+               environment: env.map { "\($0.key)=\($0.value)" })
 
         // Apply theme and optionally restore scrollback after shell init sequences
         // have run. The 2 s delay is a heuristic; if the shell takes longer to

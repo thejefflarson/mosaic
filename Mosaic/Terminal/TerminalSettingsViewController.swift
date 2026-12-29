@@ -99,8 +99,7 @@ struct TerminalSettingsView: View {
         .frame(width: 420)
         .padding(.vertical, 8)
         .onReceive(model.objectWillChange) { _ in
-            DispatchQueue.main.async { [weak model] in
-                guard let model else { return }
+            DispatchQueue.main.async {
                 let s = model.buildSettings()
                 TerminalSettings.shared = s
                 model.onApply?(s)
