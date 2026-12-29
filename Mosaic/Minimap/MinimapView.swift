@@ -178,24 +178,10 @@ final class MinimapView: FlippedView, HoverCursorProviding {
         let offsetY = (bounds.height - scaledSize.height) / 2
         renderOffset = CGPoint(x: offsetX, y: offsetY)
 
-        // Snapshot annotations via layer.render — they're lightweight AppKit views.
-        // Terminals are drawn as simple boxes to avoid GPU contention with SwiftTerm's Metal renderer.
-        var annotImages: [(frame: CGRect, image: NSImage)] = []
-        for av in annotationViews {
-            guard !av.frame.isEmpty else { continue }
-            let sz = av.bounds.size
-            guard sz.width > 0, sz.height > 0 else { continue }
-            // NSTextView-based annotations do lazy layout; force it before capture
-            // so offscreen text views aren't rendered blank.
-            av.prepareForMinimapCapture()
-            // cacheDisplay captures screen-space pixels (Y-down) correctly,
-            // unlike layer.render(in:) which renders in Y-up CA coordinates
-            // and produces a flipped/squished result in our flipped drawing context.
-            guard let bitmapRep = av.bitmapImageRepForCachingDisplay(in: av.bounds) else { continue }
-            av.cacheDisplay(in: av.bounds, to: bitmapRep)
-            let img = NSImage(size: sz)
-            img.addRepresentation(bitmapRep)
-            annotImages.append((av.frame, img))
+        // Annotations are captured as images; terminals are drawn as simple boxes to
+        // avoid GPU contention with SwiftTerm's Metal renderer.
+        let annotImages = annotationViews.compactMap { av in
+            av.minimapImage().map { (frame: av.frame, image: $0) }
         }
         let focusedID = focusedWindowID
         let flashing = flashingWindows
