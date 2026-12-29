@@ -19,7 +19,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// idle-sleep normally when the user is away.
     private var backgroundActivity: NSObjectProtocol?
 
+    /// Xcode sets this variable in the app that hosts the unit tests.
+    private static let isTestHost =
+        ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
+
     func applicationDidFinishLaunching(_ notification: Notification) {
+        // The host shares the user's Application Support directory, so opening the canvas
+        // would start every saved terminal and write back to the real workspace.json.
+        guard !Self.isTestHost else { return }
         backgroundActivity = ProcessInfo.processInfo.beginActivity(
             options: .userInitiatedAllowingIdleSystemSleep,
             reason: "Terminals run live PTYs that must survive and keep processing while backgrounded")
