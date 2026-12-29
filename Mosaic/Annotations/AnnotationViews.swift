@@ -132,8 +132,8 @@ class AnnotationView: FlippedView {
     // MARK: - Theme
 
     /// Apply the current theme to this annotation. Subclasses override to update
-    /// their own appearance properties; the base does nothing.
-    func applyTheme(_ theme: Theme) {}
+    /// their own appearance properties and call super, which drops the stale capture.
+    func applyTheme(_ theme: Theme) { culledCapture = nil }
 
     // MARK: - Snapshot support
 
@@ -145,6 +145,37 @@ class AnnotationView: FlippedView {
     /// NSTextView-based subclasses override to force text layout so the capture
     /// isn't blank when the view is offscreen.
     func prepareForMinimapCapture() {}
+
+    /// The last capture taken while culled. A culled annotation can't be edited, so
+    /// its picture holds until it is shown, resized or rethemed; reusing it keeps the
+    /// minimap's per-frame cost independent of how many annotations are off screen.
+    private var culledCapture: NSImage?
+
+    override var isHidden: Bool {
+        didSet { if !isHidden { culledCapture = nil } }
+    }
+
+    /// This annotation's picture for the minimap, whether or not it is culled.
+    func minimapImage() -> NSImage? {
+        guard bounds.width > 0, bounds.height > 0 else { return nil }
+        if isHidden, let culledCapture, culledCapture.size == bounds.size { return culledCapture }
+
+        // cacheDisplay draws nothing for a hidden view, so show it for the capture.
+        // Both flips land in one CATransaction, so it never reaches the screen.
+        let wasHidden = isHidden
+        if wasHidden { isHidden = false }
+        defer { if wasHidden { isHidden = true } }
+
+        prepareForMinimapCapture()
+        // cacheDisplay captures Y-down pixels; layer.render(in:) renders Y-up and
+        // comes out flipped in the minimap's flipped drawing context.
+        guard let rep = bitmapImageRepForCachingDisplay(in: bounds) else { return nil }
+        cacheDisplay(in: bounds, to: rep)
+        let image = NSImage(size: bounds.size)
+        image.addRepresentation(rep)
+        if wasHidden { culledCapture = image }
+        return image
+    }
 }
 
 // MARK: - Text label
@@ -245,6 +276,7 @@ final class TextAnnotationView: AnnotationView, NSTextViewDelegate {
     }
 
     override func applyTheme(_ theme: Theme) {
+        super.applyTheme(theme)
         textColor = theme.annotationColor
         annotationFont = theme.annotationFont
     }
@@ -409,6 +441,7 @@ final class StickyNoteView: AnnotationView {
     }
 
     override func applyTheme(_ theme: Theme) {
+        super.applyTheme(theme)
         themeForeground = theme.stickyForeground
         themeBackground = theme.stickyBackground
     }
@@ -493,6 +526,7 @@ final class ArrowAnnotationView: AnnotationView {
     }
 
     override func applyTheme(_ theme: Theme) {
+        super.applyTheme(theme)
         strokeColor = theme.annotationColor
     }
 
@@ -592,6 +626,7 @@ final class FreehandAnnotationView: AnnotationView {
     }
 
     override func applyTheme(_ theme: Theme) {
+        super.applyTheme(theme)
         strokeColor = theme.annotationColor
     }
 
