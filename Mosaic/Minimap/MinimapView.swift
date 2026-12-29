@@ -180,9 +180,7 @@ final class MinimapView: FlippedView, HoverCursorProviding {
 
         // Annotations are captured as images; terminals are drawn as simple boxes to
         // avoid GPU contention with SwiftTerm's Metal renderer.
-        let annotImages = annotationViews.compactMap { av in
-            av.minimapImage().map { (frame: av.frame, image: $0) }
-        }
+        let annotations = annotationImage(scale: scale, offset: renderOffset)
         let focusedID = focusedWindowID
         let flashing = flashingWindows
         let windowFrames = windows.map { (
@@ -204,17 +202,8 @@ final class MinimapView: FlippedView, HoverCursorProviding {
             NSColor(white: 0.08, alpha: 1).setFill()
             NSRect(origin: .zero, size: self.bounds.size).fill()
 
-            // Annotations — rendered via layer snapshot
-            for (frame, img) in annotImages {
-                let dest = NSRect(
-                    x: (frame.minX - we.minX) * scale + offsetX,
-                    y: (frame.minY - we.minY) * scale + offsetY,
-                    width:  max(frame.width  * scale, 2),
-                    height: max(frame.height * scale, 2)
-                )
-                img.draw(in: dest, from: .zero, operation: .sourceOver,
-                         fraction: 1, respectFlipped: true, hints: nil)
-            }
+            annotations?.draw(in: NSRect(origin: .zero, size: self.bounds.size), from: .zero,
+                              operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
 
             // Terminal windows — themed body color with a small close dot, no title bar strip
             for wf in windowFrames {
@@ -291,6 +280,65 @@ final class MinimapView: FlippedView, HoverCursorProviding {
             return true
         }
         snapshot = out
+    }
+
+    /// Everything the composed annotation image depends on.
+    private struct AnnotationLayout: Equatable {
+        let pictures: [ObjectIdentifier]
+        let frames: [CGRect]
+        let extent: CGRect
+        let size: CGSize
+        let backing: CGFloat
+    }
+    /// Holds the pictures so their identities in `layout` can't be reused by new ones.
+    private var annotationCache: (layout: AnnotationLayout, pictures: [NSBitmapImageRep], image: NSImage)?
+
+    /// Every annotation composed at minimap size. A pan changes none of its inputs, so
+    /// it reuses the last image rather than resampling hundreds of pictures per frame.
+    private func annotationImage(scale: CGFloat, offset: CGPoint) -> NSImage? {
+        let backing = window?.backingScaleFactor ?? 2
+        let captureScale = Self.captureScale(for: scale * backing)
+        let captured = annotationViews.compactMap { av in
+            av.minimapPicture(scale: captureScale).map { (picture: $0, frame: av.frame) }
+        }
+        guard !captured.isEmpty else { return nil }
+
+        let layout = AnnotationLayout(pictures: captured.map { ObjectIdentifier($0.picture) }, frames: captured.map(\.frame),
+                                      extent: worldExtent, size: bounds.size, backing: backing)
+        if let annotationCache, annotationCache.layout == layout { return annotationCache.image }
+
+        guard let rep = NSBitmapImageRep(
+            bitmapDataPlanes: nil,
+            pixelsWide: max(Int(bounds.width * backing), 1), pixelsHigh: max(Int(bounds.height * backing), 1),
+            bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+            colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0) else { return nil }
+        rep.size = bounds.size
+        guard let context = NSGraphicsContext(bitmapImageRep: rep) else { return nil }
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = context
+        for (picture, frame) in captured {
+            let height = max(frame.height * scale, 2)
+            // The bitmap's origin is bottom-left; world Y grows downward.
+            let dest = NSRect(x: (frame.minX - worldExtent.minX) * scale + offset.x,
+                              y: bounds.height - (frame.minY - worldExtent.minY) * scale - offset.y - height,
+                              width: max(frame.width * scale, 2),
+                              height: height)
+            picture.draw(in: dest, from: .zero, operation: .sourceOver,
+                         fraction: 1, respectFlipped: true, hints: nil)
+        }
+        NSGraphicsContext.restoreGraphicsState()
+
+        let image = NSImage(size: bounds.size)
+        image.addRepresentation(rep)
+        annotationCache = (layout, captured.map(\.picture), image)
+        return image
+    }
+
+    /// Oversamples 4×, or strokes a few points long fade out. Rounds up to a power of two
+    /// so pictures aren't recaptured each time the canvas grows slightly.
+    nonisolated static func captureScale(for needed: CGFloat) -> CGFloat {
+        guard needed > 0, needed.isFinite else { return 1 }
+        return min(pow(2, ceil(log2(needed * 4))), 2)
     }
 
     // MARK: - Drawing

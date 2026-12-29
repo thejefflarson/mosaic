@@ -132,8 +132,8 @@ class AnnotationView: FlippedView {
     // MARK: - Theme
 
     /// Apply the current theme to this annotation. Subclasses override to update
-    /// their own appearance properties and call super, which drops the stale capture.
-    func applyTheme(_ theme: Theme) { culledCapture = nil }
+    /// their own appearance properties and call super, which drops the stale minimap picture.
+    func applyTheme(_ theme: Theme) { invalidateMinimapCapture() }
 
     // MARK: - Snapshot support
 
@@ -146,19 +146,29 @@ class AnnotationView: FlippedView {
     /// isn't blank when the view is offscreen.
     func prepareForMinimapCapture() {}
 
-    /// The last capture taken while culled. A culled annotation can't be edited, so
-    /// its picture holds until it is shown, resized or rethemed; reusing it keeps the
-    /// minimap's per-frame cost independent of how many annotations are off screen.
-    private var culledCapture: NSImage?
+    private var minimapCapture: (rep: NSBitmapImageRep, scale: CGFloat)?
 
-    override var isHidden: Bool {
-        didSet { if !isHidden { culledCapture = nil } }
-    }
+    /// Must be called whenever what this annotation draws changes, or the minimap keeps
+    /// showing the old picture. Moves and resizes don't need it.
+    func invalidateMinimapCapture() { minimapCapture = nil }
 
-    /// This annotation's picture for the minimap, whether or not it is culled.
-    func minimapImage() -> NSImage? {
+    /// This annotation's picture for the minimap at `scale` pixels per point, whether or
+    /// not it is culled. Capturing makes AppKit rebuild the view's layer tree, far too
+    /// slow to repeat for every annotation on every pan frame, so the same rep is
+    /// returned until the content, size or scale changes.
+    func minimapPicture(scale: CGFloat) -> NSBitmapImageRep? {
         guard bounds.width > 0, bounds.height > 0 else { return nil }
-        if isHidden, let culledCapture, culledCapture.size == bounds.size { return culledCapture }
+        if let minimapCapture, minimapCapture.scale == scale, minimapCapture.rep.size == bounds.size {
+            return minimapCapture.rep
+        }
+
+        guard let rep = NSBitmapImageRep(
+            bitmapDataPlanes: nil,
+            pixelsWide: max(Int((bounds.width * scale).rounded(.up)), 1),
+            pixelsHigh: max(Int((bounds.height * scale).rounded(.up)), 1),
+            bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+            colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0) else { return nil }
+        rep.size = bounds.size
 
         // cacheDisplay draws nothing for a hidden view, so show it for the capture.
         // Both flips land in one CATransaction, so it never reaches the screen.
@@ -169,12 +179,9 @@ class AnnotationView: FlippedView {
         prepareForMinimapCapture()
         // cacheDisplay captures Y-down pixels; layer.render(in:) renders Y-up and
         // comes out flipped in the minimap's flipped drawing context.
-        guard let rep = bitmapImageRepForCachingDisplay(in: bounds) else { return nil }
         cacheDisplay(in: bounds, to: rep)
-        let image = NSImage(size: bounds.size)
-        image.addRepresentation(rep)
-        if wasHidden { culledCapture = image }
-        return image
+        minimapCapture = (rep, scale)
+        return rep
     }
 }
 
@@ -182,9 +189,11 @@ class AnnotationView: FlippedView {
 
 final class TextAnnotationView: AnnotationView, NSTextViewDelegate {
     let textView = NSTextView()
-    var textColor: NSColor = .white { didSet { textView.textColor = textColor } }
+    var textColor: NSColor = .white {
+        didSet { textView.textColor = textColor; invalidateMinimapCapture() }
+    }
     var annotationFont: NSFont = NSFont.systemFont(ofSize: 148, weight: .regular) {
-        didSet { textView.font = annotationFont; sizeToFitText() }
+        didSet { textView.font = annotationFont; sizeToFitText(); invalidateMinimapCapture() }
     }
 
     init(at worldPt: CGPoint, text: String = "") {
@@ -241,6 +250,7 @@ final class TextAnnotationView: AnnotationView, NSTextViewDelegate {
 
     func textDidChange(_ notification: Notification) {
         sizeToFitText()
+        invalidateMinimapCapture()
         onChanged?()
     }
 
@@ -299,7 +309,7 @@ final class TextAnnotationView: AnnotationView, NSTextViewDelegate {
 
 // MARK: - Sticky note
 
-final class StickyNoteView: AnnotationView {
+final class StickyNoteView: AnnotationView, NSTextViewDelegate {
 
     enum NoteColor: String, CaseIterable {
         case yellow, blue, pink, green
@@ -314,7 +324,7 @@ final class StickyNoteView: AnnotationView {
     }
 
     var noteColor: NoteColor = .yellow { didSet { applyColor() } }
-    var themeForeground: NSColor = NSColor(white: 0.1, alpha: 1) { didSet { textView.textColor = themeForeground } }
+    var themeForeground: NSColor = NSColor(white: 0.1, alpha: 1) { didSet { applyColor() } }
     var themeBackground: NSColor = NSColor(red: 1.0, green: 0.95, blue: 0.5, alpha: 1) { didSet { applyColor() } }
     let textView = NSTextView()
     private let titleBar = NSView()
@@ -360,6 +370,7 @@ final class StickyNoteView: AnnotationView {
         textView.isHorizontallyResizable = false
         textView.textContainerInset = NSSize(width: 4, height: 4)
         textView.string = text
+        textView.delegate = self
         addSubview(textView)
         NSLayoutConstraint.activate([
             textView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 4),
@@ -434,6 +445,12 @@ final class StickyNoteView: AnnotationView {
         layer?.backgroundColor = bg.cgColor
         titleBar.layer?.backgroundColor = bg.withAlphaComponent(0.7).cgColor
         textView.textColor = themeForeground
+        invalidateMinimapCapture()
+    }
+
+    func textDidChange(_ notification: Notification) {
+        invalidateMinimapCapture()
+        onChanged?()
     }
 
     func beginEditing() {
@@ -468,7 +485,7 @@ final class StickyNoteView: AnnotationView {
 final class ArrowAnnotationView: AnnotationView {
     private var worldStart: CGPoint
     private var worldEnd: CGPoint
-    var strokeColor: NSColor = .white
+    var strokeColor: NSColor = .white { didSet { invalidateMinimapCapture() } }
 
     init(start: CGPoint, end: CGPoint) {
         worldStart = start
@@ -487,6 +504,7 @@ final class ArrowAnnotationView: AnnotationView {
     func updateEnd(_ worldPt: CGPoint) {
         worldEnd = worldPt
         frame = ArrowAnnotationView.calcFrame(start: worldStart, end: worldEnd)
+        invalidateMinimapCapture()
         setNeedsDisplay(bounds)
     }
 
@@ -547,9 +565,9 @@ final class ArrowAnnotationView: AnnotationView {
 // MARK: - Freehand
 
 final class FreehandAnnotationView: AnnotationView {
-    private var localPoints: [CGPoint] = []
-    var strokeColor: NSColor = .white
-    var strokeWidth: CGFloat = 2
+    private var localPoints: [CGPoint] = [] { didSet { invalidateMinimapCapture() } }
+    var strokeColor: NSColor = .white { didSet { invalidateMinimapCapture() } }
+    var strokeWidth: CGFloat = 2 { didSet { invalidateMinimapCapture() } }
 
     private static let pad: CGFloat = 8
 

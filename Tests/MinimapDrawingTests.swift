@@ -24,18 +24,23 @@ import Testing
         return count
     }
 
-    private func brightPixels(in image: NSImage?) throws -> Int {
-        let rep = try #require(image?.representations.first as? NSBitmapImageRep)
-        return brightPixels(in: rep)
+    private func brightPixels(in rep: NSBitmapImageRep?) throws -> Int {
+        brightPixels(in: try #require(rep))
     }
 
-    private func brightMinimapPixels(_ annotations: [AnnotationView]) throws -> Int {
-        let minimap = MinimapView(frame: CGRect(x: 0, y: 0, width: 192, height: 120))
-        minimap.update(viewport: Viewport(), windows: [], annotations: annotations)
+    private func render(_ minimap: MinimapView, _ annotations: [AnnotationView],
+                        viewport: Viewport = Viewport()) throws -> NSBitmapImageRep {
+        minimap.update(viewport: viewport, windows: [], annotations: annotations)
         minimap.flashTerminal(id: UUID())   // renders synchronously, past the throttle
         let rep = try #require(minimap.bitmapImageRepForCachingDisplay(in: minimap.bounds))
         minimap.cacheDisplay(in: minimap.bounds, to: rep)
-        return brightPixels(in: rep)
+        return rep
+    }
+
+    private func minimap() -> MinimapView { MinimapView(frame: CGRect(x: 0, y: 0, width: 192, height: 120)) }
+
+    private func brightMinimapPixels(_ annotations: [AnnotationView]) throws -> Int {
+        brightPixels(in: try render(minimap(), annotations))
     }
 
     @Test func minimapDrawsAnnotationsCulledFromTheCanvas() throws {
@@ -53,46 +58,104 @@ import Testing
         #expect(view.isHidden, "capturing must leave the annotation culled")
     }
 
-    @Test func culledAnnotationIsCapturedOnce() throws {
+    @Test func unchangedAnnotationIsCapturedOnce() throws {
         let view = stroke()
         view.isHidden = true
-        let first = try #require(view.minimapImage())
-        #expect(view.minimapImage() === first)
+        let first = try #require(view.minimapPicture(scale: 1))
+        #expect(view.minimapPicture(scale: 1) === first)
     }
 
-    @Test func showingAnAnnotationDropsItsCulledCapture() throws {
+    @Test func recoloringAnAnnotationRecapturesIt() throws {
         let view = stroke()
         view.isHidden = true
-        #expect(try brightPixels(in: view.minimapImage()) > 0)
+        #expect(try brightPixels(in: view.minimapPicture(scale: 1)) > 0)
 
-        view.isHidden = false
         view.strokeColor = .black
-        view.isHidden = true
-        #expect(try brightPixels(in: view.minimapImage()) == 0)
+        #expect(try brightPixels(in: view.minimapPicture(scale: 1)) == 0)
     }
 
     @Test func rethemingACulledAnnotationRecapturesIt() throws {
         let view = stroke()
         view.isHidden = true
-        #expect(try brightPixels(in: view.minimapImage()) > 0)
+        #expect(try brightPixels(in: view.minimapPicture(scale: 1)) > 0)
 
         var theme = Theme.dark
         theme.annotationColor = .black
         view.applyTheme(theme)
-        #expect(try brightPixels(in: view.minimapImage()) == 0)
+        #expect(try brightPixels(in: view.minimapPicture(scale: 1)) == 0)
     }
 
     @Test func resizingACulledAnnotationRecapturesIt() throws {
         let view = stroke()
         view.isHidden = true
-        _ = view.minimapImage()
+        _ = view.minimapPicture(scale: 1)
         view.frame.size.width += 50
-        #expect(try #require(view.minimapImage()).size == view.bounds.size)
+        #expect(try #require(view.minimapPicture(scale: 1)).size == view.bounds.size)
     }
 
     @Test func culledTextAnnotationIsDrawn() throws {
         let view = TextAnnotationView(at: .zero, text: "Hello")
         view.isHidden = true
-        #expect(try brightPixels(in: view.minimapImage()) > 0)
+        #expect(try brightPixels(in: view.minimapPicture(scale: 1)) > 0)
+    }
+
+    @Test func extendingAStrokeOrArrowRecapturesIt() throws {
+        let pen = stroke()
+        let penBefore = try #require(pen.minimapPicture(scale: 1))
+        pen.addWorldPoint(CGPoint(x: 200, y: 100))   // inside the frame: size is unchanged
+        #expect(pen.minimapPicture(scale: 1) !== penBefore)
+
+        let arrow = ArrowAnnotationView(start: .zero, end: CGPoint(x: 100, y: 50))
+        let arrowBefore = try #require(arrow.minimapPicture(scale: 1))
+        arrow.updateEnd(CGPoint(x: 100, y: 50))
+        #expect(arrow.minimapPicture(scale: 1) !== arrowBefore)
+    }
+
+    @Test func typingRecapturesAndReportsTheChange() throws {
+        let note = StickyNoteView(at: .zero, text: "a")
+        let label = TextAnnotationView(at: .zero, text: "a")
+        for (view, textView) in [(note as AnnotationView, note.textView), (label, label.textView)] {
+            var changes = 0
+            view.onChanged = { changes += 1 }
+            let before = try #require(view.minimapPicture(scale: 1))
+            textView.insertText("b", replacementRange: NSRange(location: 1, length: 0))
+            #expect(textView.string == "ab")
+            #expect(changes == 1)
+            #expect(view.minimapPicture(scale: 1) !== before)
+        }
+    }
+
+    @Test func minimapKeepsAnnotationsRightSideUp() throws {
+        let view = FreehandAnnotationView(frame: .zero)
+        view.strokeWidth = 60
+        view.loadWorldPoints([CGPoint(x: 0, y: 0), CGPoint(x: 400, y: 0), CGPoint(x: 0, y: 0), CGPoint(x: 0, y: 400)])
+        let rep = try render(minimap(), [view])   // an L turned to have its bar on top
+        let half = rep.pixelsHigh / 2
+        var top = 0, bottom = 0
+        for y in 0..<rep.pixelsHigh {
+            for x in rep.pixelsWide / 2..<rep.pixelsWide {
+                let c = try #require(rep.colorAt(x: x, y: y)?.usingColorSpace(.deviceRGB))
+                if c.redComponent > 0.6 { if y < half { top += 1 } else { bottom += 1 } }
+            }
+        }
+        #expect(top > bottom)
+    }
+
+    @Test func movedAndRemovedAnnotationsUpdateACachedMinimap() throws {
+        let map = minimap()
+        let fixed = stroke(), moving = stroke(at: CGPoint(x: 600, y: 0))
+        let before = try render(map, [fixed, moving]).tiffRepresentation
+        #expect(try render(map, [fixed, moving]).tiffRepresentation == before)
+
+        moving.frame.origin.x -= 100
+        #expect(try render(map, [fixed, moving]).tiffRepresentation != before)
+        #expect(try brightPixels(in: render(map, [])) == 0)
+    }
+
+    @Test func captureScaleOversamplesToAPowerOfTwo() {
+        #expect(MinimapView.captureScale(for: 0.04) == 0.25)
+        #expect(MinimapView.captureScale(for: 0.125) == 0.5)
+        #expect(MinimapView.captureScale(for: 9) == 2)
+        #expect(MinimapView.captureScale(for: 0) == 1)
     }
 }
