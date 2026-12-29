@@ -74,7 +74,7 @@ final class MinimapView: FlippedView, HoverCursorProviding {
     /// Pure state→dot-kind mapping (ADR 007's fixed semantic palette): `quiet` draws
     /// nothing, `busy` dims, `needsAttention` is waiting (amber) unless it carries a
     /// nonzero exit code, which promotes it to error (red).
-    static func statusDotKind(for state: ActivityState) -> StatusDotKind {
+    nonisolated static func statusDotKind(for state: ActivityState) -> StatusDotKind {
         switch state {
         case .quiet:
             return .none
@@ -93,9 +93,9 @@ final class MinimapView: FlippedView, HoverCursorProviding {
     /// 4pt on every rect (matches the uniform close dot); `busy` is decorative dimming
     /// and drops out on rects too small to seat the dot, while the load-bearing
     /// waiting/error dot always draws.
-    static let statusDotDiameter: CGFloat = 4
-    static func statusDotSpec(for state: ActivityState, rectSize: CGSize,
-                              foreground: NSColor) -> (color: NSColor, diameter: CGFloat)? {
+    nonisolated static let statusDotDiameter: CGFloat = 4
+    nonisolated static func statusDotSpec(for state: ActivityState, rectSize: CGSize,
+                                          foreground: NSColor) -> (color: NSColor, diameter: CGFloat)? {
         let d = statusDotDiameter
         switch statusDotKind(for: state) {
         case .none:
