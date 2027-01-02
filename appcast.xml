@@ -212,5 +212,13 @@
       <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
       <enclosure url="https://github.com/thejefflarson/mosaic/releases/download/v0.13.5/Mosaic-v0.13.5.dmg" sparkle:edSignature="vrjiYjrEevKXOZ3JR8i/TyWsmrAMAw0NgPgD72e1Au58ThhZhGSSmM9nrqhzIy9lAVIM1qPd5RF8GnkKt2GdAQ==" length="5141441" type="application/octet-stream" />
     </item>
+    <item>
+      <title>Mosaic 0.13.6</title>
+      <pubDate>Sat, 02 Jan 2027 01:23:55 +0000</pubDate>
+      <sparkle:version>49</sparkle:version>
+      <sparkle:shortVersionString>0.13.6</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+      <enclosure url="https://github.com/thejefflarson/mosaic/releases/download/v0.13.6/Mosaic-v0.13.6.dmg" sparkle:edSignature="n5MOxI/IkcaZbYYSix7904vdzCuThmmcqshQea+aGXekKNjSsivse0Zcsyl+BZ9mxjvgQdFP8EkcuUhPS+6eAw==" length="5141520" type="application/octet-stream" />
+    </item>
   </channel>
 </rss>
