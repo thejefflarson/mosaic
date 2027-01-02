@@ -44,7 +44,7 @@ private struct AgentsPanelSwiftUIView: View {
     }
 
     private func header(_ group: AgentGroup, count: Int, isFirst: Bool) -> some View {
-        Text("\(AgentRowFormat.groupTitle(group)) · \(count)")
+        Text("\(AgentRowFormat.groupTitle(group)) \(count)")
             .font(.system(size: 10, weight: .semibold))
             .textCase(.uppercase)
             .foregroundStyle(.primary)
@@ -72,7 +72,7 @@ private struct AgentRowView: View {
                 HStack(spacing: 6) {
                     GlyphView(glyph: AgentRowFormat.glyph(for: snapshot), group: group)
                     Text(identity).font(.system(size: 12, weight: .semibold))
-                    Text("· \(location)")
+                    Text(location)
                         .font(.system(size: 11))
                         .foregroundStyle(.primary)
                         .lineLimit(1)

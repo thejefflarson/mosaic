@@ -38,7 +38,7 @@ struct AgentRowFormatTests {
         #expect(AgentRowFormat.glyph(for: blocked) == .filledCircle)
 
         let failed = snap(state: .needsAttention(exitCode: 2))
-        #expect(AgentRowFormat.reason(for: failed) == "Finished · exit 2")
+        #expect(AgentRowFormat.reason(for: failed) == "Finished, exit 2")
         #expect(AgentRowFormat.glyph(for: failed) == .triangle)
 
         let waiting = snap(state: .needsAttention(exitCode: 0))
@@ -56,8 +56,8 @@ struct AgentRowFormatTests {
         // Non-needs-you: just the session title.
         #expect(AgentRowFormat.subtitle(for: snap()) == "t")
         // Needs-you: reason, then the title.
-        #expect(AgentRowFormat.subtitle(for: snap(activity: .blocked)) == "Needs a decision · t")
-        #expect(AgentRowFormat.subtitle(for: snap(state: .needsAttention(exitCode: 2))) == "Finished · exit 2 · t")
+        #expect(AgentRowFormat.subtitle(for: snap(activity: .blocked)) == "Needs a decision: t")
+        #expect(AgentRowFormat.subtitle(for: snap(state: .needsAttention(exitCode: 2))) == "Finished, exit 2: t")
 
         // With no session title: the reason alone, or nothing at all.
         func titled(_ title: String, state: ActivityState = .quiet, activity: AgentActivity? = nil) -> AgentSnapshot {

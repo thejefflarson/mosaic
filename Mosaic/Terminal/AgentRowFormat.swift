@@ -53,7 +53,7 @@ enum AgentRowFormat {
     static func subtitle(for snapshot: AgentSnapshot) -> String? {
         let title = snapshot.title.trimmingCharacters(in: .whitespaces)
         switch (reason(for: snapshot), title.isEmpty) {
-        case (let reason?, false): return "\(reason) · \(title)"
+        case (let reason?, false): return "\(reason): \(title)"
         case (let reason?, true): return reason
         case (nil, false): return title
         case (nil, true): return nil
@@ -64,7 +64,7 @@ enum AgentRowFormat {
     static func reason(for snapshot: AgentSnapshot) -> String? {
         guard AgentRoster.group(for: snapshot) == .needsYou else { return nil }
         if snapshot.agentActivity == .blocked { return "Needs a decision" }
-        if let code = failureExitCode(of: snapshot) { return "Finished · exit \(code)" }
+        if let code = failureExitCode(of: snapshot) { return "Finished, exit \(code)" }
         return "Waiting for you"
     }
 
